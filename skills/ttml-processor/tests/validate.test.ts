@@ -6,6 +6,7 @@ const META_BASE = `
 <ttm:title>Sample Song</ttm:title>
 <amll:meta key="musicName" value="Sample Song"/>
 <amll:meta key="artists" value="Singer"/>
+<amll:meta key="album" value="Sample Album"/>
 `;
 const AGENT_V1 =
 	'<ttm:agent type="group" xml:id="v1"><ttm:name type="full">Singer</ttm:name></ttm:agent>';
@@ -86,8 +87,9 @@ describe("validateTtml", () => {
 		const meta = `
 <ttm:title>Sample Song</ttm:title>
 <amll:meta key="musicName" value="Sample Song"/>
-<amll:meta key="musicName" value="Duplicate Title"/>
+<amll:meta key="musicName" value="Sample Song"/>
 <amll:meta key="artists" value="Singer"/>
+<amll:meta key="album" value="Sample Album"/>
 <ttm:agent type="group" xml:id="v1"><ttm:name type="full">Singer</ttm:name></ttm:agent>
 <ttm:agent type="group" xml:id="v1"><ttm:name type="full">Duplicate Singer</ttm:name></ttm:agent>
 <iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">
@@ -124,7 +126,7 @@ describe("validateTtml", () => {
 		).toBe(true);
 		expect(
 			res.warnings.some((w) =>
-				w.includes("Duplicate <amll:meta> entry for key='musicName'"),
+				w.includes("Duplicate <amll:meta> key='musicName'"),
 			),
 		).toBe(true);
 		expect(
@@ -142,11 +144,12 @@ describe("validateTtml", () => {
 		).toBe(true);
 	});
 
-	it("warns when an agent is declared as type=person", () => {
+	it("reports soloist agents as a note, not a duet warning", () => {
 		const res = validateTtml(
 			singleLine({ agents: AGENT_V1.replace("group", "person") }),
 		);
-		expect(res.warnings.some((w) => w.includes("type='person'"))).toBe(true);
+		expect(res.warnings.some((w) => w.includes("Duet alert"))).toBe(false);
+		expect(res.info.some((i) => i.includes('type="person"'))).toBe(true);
 	});
 
 	it("warns on reversed timestamps", () => {
@@ -175,6 +178,18 @@ describe("validateTtml", () => {
 			}),
 		);
 		expect(res.warnings.some((w) => w.includes("[catwalking]"))).toBe(true);
+	});
+
+	it("accepts a background-only transliteration on a pure Latin line", () => {
+		const res = validateTtml(
+			singleLine({
+				content:
+					'<span begin="0:10.000" end="0:15.000">Watch how I let it all unfold</span><span ttm:role="x-bg"><span>(일라)</span></span><span ttm:role="x-translation" xml:lang="zh-Hans">且看</span>',
+				itunes:
+					'<iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal"><songwriters><songwriter>Writer</songwriter></songwriters><translations><translation xml:lang="zh-Hans"><text for="L1">且看</text></translation></translations><transliterations><transliteration xml:lang="ko-Latn"><text for="L1"><span ttm:role="x-bg"><span begin="0:12.000" end="0:14.000">illa</span></span></text></transliteration></transliterations></iTunesMetadata>',
+			}),
+		);
+		expect(res.warnings.some((w) => w.includes("pure Latin"))).toBe(false);
 	});
 
 	it("judges Option C on lead vocals only, ignoring background annotations", () => {

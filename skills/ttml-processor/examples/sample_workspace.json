@@ -3,11 +3,15 @@
 		"title": "Supernova",
 		"artists": "aespa",
 		"album": "Armageddon - The 1st Album",
-		"author": "ChouChiu",
+		"author": "123456789",
+		"authorLogin": "ChouChiu",
 		"translationLang": "zh-Hans",
 		"romanLang": "ko-Latn",
 		"songwriters": ["KENZIE", "Paris Alexa", "Dem Jointz"],
-		"extraAmllMeta": {},
+		"extraAmllMeta": {
+			"ncmMusicId": "2666660478",
+			"qqMusicId": "557082683"
+		},
 		"agents": {
 			"v1": "Karina",
 			"v2": "Winter"

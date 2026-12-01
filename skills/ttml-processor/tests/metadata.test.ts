@@ -109,7 +109,11 @@ describe("applySongMetadata", () => {
 		const applied = applySongMetadata(dirtyMeta, fetched);
 		expect(applied.album).toBe(meta.album);
 		expect(applied.songwriters).toEqual(["KENZIE", "Dem Jointz"]);
-		expect(applied.extraAmllMeta).toEqual({ qqMusicId: "000JBYAP1N4s5M" });
+		// Existing platform ids survive; the fetched one is appended
+		expect(applied.extraAmllMeta).toEqual({
+			ncmMusicId: "2666660478",
+			qqMusicId: "000JBYAP1N4s5M",
+		});
 
 		expect(applySongMetadata({ ...meta, album: "" }, fetched).album).toBe(
 			"Supernova",

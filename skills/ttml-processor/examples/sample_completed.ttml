@@ -2,11 +2,10 @@
 <tt itunes:timing="Word" xml:lang="ko" xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" xmlns:ttm="http://www.w3.org/ns/ttml#metadata" xmlns:tts="http://www.w3.org/ns/ttml#styling" xmlns:amll="http://www.example.com/ns/amll">
   <head>
     <metadata>
-      <ttm:title>Supernova</ttm:title>
-      <ttm:agent type="group" xml:id="v1">
+      <ttm:agent type="person" xml:id="v1">
         <ttm:name type="full">Karina</ttm:name>
       </ttm:agent>
-      <ttm:agent type="group" xml:id="v2">
+      <ttm:agent type="person" xml:id="v2">
         <ttm:name type="full">Winter</ttm:name>
       </ttm:agent>
       <ttm:agent type="group" xml:id="v1 v2">
@@ -15,7 +14,10 @@
       <amll:meta key="musicName" value="Supernova"/>
       <amll:meta key="artists" value="aespa"/>
       <amll:meta key="album" value="Armageddon - The 1st Album"/>
-      <amll:meta key="ttmlAuthorGithub" value="ChouChiu"/>
+      <amll:meta key="ttmlAuthorGithub" value="123456789"/>
+      <amll:meta key="ttmlAuthorGithubLogin" value="ChouChiu"/>
+      <amll:meta key="ncmMusicId" value="2666660478"/>
+      <amll:meta key="qqMusicId" value="557082683"/>
       <amll:vocals>
         <vocal key="1" value="Karina"/>
         <vocal key="2" value="Winter"/>
@@ -26,12 +28,6 @@
           <songwriter>Paris Alexa</songwriter>
           <songwriter>Dem Jointz</songwriter>
         </songwriters>
-        <translations>
-          <translation xml:lang="zh-Hans">
-            <text for="L1">繁花盛放 步步傲然穿行</text>
-            <text for="L2">且看我如何让万物全数破晓</text>
-          </translation>
-        </translations>
         <transliterations>
           <transliteration xml:lang="ko-Latn">
             <text for="L1">kkocheul piwo</text>
@@ -42,10 +38,10 @@
   </head>
   <body dur="03:15.000">
     <div itunes:songPart="Verse" begin="0:10.200" end="0:13.400">
-      <p begin="0:10.200" end="0:13.400" itunes:key="L1" ttm:agent="v1"><span begin="0:10.200" end="0:11.100">꽃을 </span><span begin="0:11.100" end="0:12.000">피워 </span><span begin="0:12.000" end="0:13.400">catwalking</span><span ttm:role="x-translation" xml:lang="zh-Hans">繁花盛放 步步傲然穿行</span><span ttm:role="x-roman" xml:lang="ko-Latn">kkocheul piwo</span></p>
+      <p begin="0:10.200" end="0:13.400" itunes:key="L1" ttm:agent="v1"><span begin="0:10.200" end="0:11.100">꽃을</span> <span begin="0:11.100" end="0:12.000">피워</span> <span begin="0:12.000" end="0:13.400">catwalking</span><span ttm:role="x-translation" xml:lang="zh-Hans">繁花盛放 步步傲然穿行</span></p>
     </div>
     <div itunes:songPart="Chorus" begin="0:13.500" end="0:16.800">
-      <p begin="0:13.500" end="0:16.800" itunes:key="L2" ttm:agent="v1 v2"><span begin="0:13.500" end="0:16.800">Watch how I let it all unfold</span><span ttm:role="x-bg" begin="0:15.200" end="0:16.800"><span begin="0:15.200" end="0:16.800">(일라)</span><span ttm:role="x-translation" xml:lang="zh-Hans">(快苏醒吧)</span><span ttm:role="x-roman" xml:lang="ko-Latn">illa</span></span><span ttm:role="x-translation" xml:lang="zh-Hans">且看我如何让万物全数破晓</span></p>
+      <p begin="0:13.500" end="0:16.800" itunes:key="L2" ttm:agent="v1 v2"><span begin="0:13.500" end="0:16.800">Watch how I let it all unfold</span><span ttm:role="x-bg" begin="0:15.200" end="0:16.800"><span begin="0:15.200" end="0:16.800">(일라)</span><span ttm:role="x-translation" xml:lang="zh-Hans">(快苏醒吧)</span></span><span ttm:role="x-translation" xml:lang="zh-Hans">且看我如何让万物全数破晓</span></p>
     </div>
   </body>
 </tt>

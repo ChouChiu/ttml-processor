@@ -30,6 +30,7 @@ export const AMLL_META_FIELDS = {
 	artists: "artists",
 	album: "album",
 	ttmlAuthorGithub: "author",
+	ttmlAuthorGithubLogin: "authorLogin",
 } as const satisfies Record<string, keyof WorkspaceMeta>;
 
 export const DEFAULT_PART = "Verse";
@@ -101,6 +102,47 @@ export function sungText(el: Node$, $: cheerio.CheerioAPI): string {
 	return unescapeXml(parts.join("")).replace(/\s+/g, " ").trim();
 }
 
-export function agentElement(id: string, name: string): string {
-	return `<ttm:agent type="group" xml:id="${escapeXml(id)}"><ttm:name type="full">${escapeXml(name)}</ttm:name></ttm:agent>`;
+/**
+ * Timed span without an annotation role, i.e. one syllable of sung text.
+ */
+export function isSyllableSpan(node: AnyNode | null | undefined): boolean {
+	return (
+		!!node &&
+		isTag(node) &&
+		node.tagName === "span" &&
+		Boolean(node.attribs?.begin) &&
+		!node.attribs?.["ttm:role"]
+	);
+}
+
+/** True for whitespace-only text nodes between syllables */
+export function isWhitespaceText(node: AnyNode | null | undefined): boolean {
+	return !!node && isText(node) && /^\s+$/.test(node.data);
+}
+
+/**
+ * Declares one agent. AMLL DB uses `person` for soloists and `group` for unison,
+ * while `singleColumn` forces `group` everywhere to suppress AMLL's duet split view.
+ */
+export function agentElement(
+	id: string,
+	name: string,
+	type: "person" | "group" | "other" = "person",
+): string {
+	return `<ttm:agent type="${type}" xml:id="${escapeXml(id)}"><ttm:name type="full">${escapeXml(name)}</ttm:name></ttm:agent>`;
+}
+
+/**
+ * AMLL DB agent typing (格式规范 §4.1): soloists are `person`, the `v1000` ensemble and
+ * compound unison ids are `group`, `v2000` is `other`. `singleColumn` forces `group`
+ * everywhere so AMLL never switches to its split duet layout.
+ */
+export function agentTypeOf(
+	id: string,
+	singleColumn = false,
+): "person" | "group" | "other" {
+	if (singleColumn) return "group";
+	if (/^v2\d+$/.test(id)) return "other";
+	if (/^v1\d+$/.test(id)) return "group";
+	return splitAgentIds(id).length > 1 ? "group" : "person";
 }

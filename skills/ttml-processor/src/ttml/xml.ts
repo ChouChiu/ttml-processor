@@ -29,6 +29,16 @@ export function unescapeXml(str: string): string {
 	);
 }
 
+export function fullyUnescapeXml(str: string): string {
+	let prev = str;
+	let curr = unescapeXml(str);
+	while (curr !== prev) {
+		prev = curr;
+		curr = unescapeXml(curr);
+	}
+	return curr;
+}
+
 const INDENT = "  ";
 const OPEN_TAG_NAME = /^<([\w:.-]+)/;
 
@@ -50,7 +60,8 @@ export function formatTtml(xml: string): string {
 	const tokens: string[] =
 		xml
 			.trim()
-			.replace(/>\s*</g, "><")
+			// Strip formatting newlines only: a plain space between syllables is content
+			.replace(/>\n\s*</g, "><")
 			.match(/<[^>]+>|[^<]+/g) ?? [];
 	const out: string[] = [];
 	let depth = 0;

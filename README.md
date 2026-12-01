@@ -2,7 +2,7 @@
 
 面向 Apple Music 与 AMLL（Apple Music-like Lyrics）的逐字同步歌词（TTML）全流程工程化处理工具。
 
-支持歌词工作区提取与回写、歌曲元数据抓取、Option C 音译、音节切分与卡拉OK高亮、双轨翻译生成、AMLL 防分屏处理与格式规范校验。
+支持歌词工作区提取与回写、歌曲元数据抓取、Option C 音译、音节切分与卡拉OK高亮、辅助轨单播、AMLL TTML DB 投稿门禁与格式规范校验。
 
 ## 安装与快速上手
 
@@ -29,12 +29,13 @@ bun install
 | 领域 | 功能特性 | 说明 |
 | :--- | :--- | :--- |
 | **工作区架构** | **轻量 JSON 提取与安全回写** | 提取为纯文本 JSON（体积缩减 70%~95%），避免 LLM 上下文超长；回写时 100% 保护毫秒级时间戳 |
-| **播放兼容** | **AMLL 防分屏（Duet Guard）** | 演唱者声明默认采用 `type="group"`，彻底杜绝对唱双列分屏，同时完整支持多歌手复合 Agent |
+| **投稿合规** | **AMLL DB 门禁（DB01–DB26）** | 复刻 amll-ttml-db `lyric_checker_bot` 硬性检查，并叠加公开审核细则；`--db` 一键给出规则编号与出处 |
 | **音译引擎** | **Option C 规范与音节切分** | 支持韩语（`koroman`）、日语（`kuroshiro`）、中文拼音；`--segment` 支持非拉丁语按比例细切与高亮同步 |
-| **双轨翻译** | **行内与集中双轨输出** | 同时生成 AMLL 滚动所需的行内 `x-translation` 与 Apple Music 原生解析的集中 `translations` 节点 |
-| **元数据系统** | **平台聚合抓取与严格去重** | 整合 QQ 音乐与网易云元数据及平台 ID；严格校验词曲作者（`<songwriters>`）必填与全量键名唯一性 |
+| **辅助轨** | **翻译/音译单播，杜绝双重翻译** | 默认 `--aux split`：翻译行内 `x-translation`、音译集中 `<transliterations>`；`--aux both` 保留旧版双轨 |
+| **元数据系统** | **平台聚合抓取与投稿字段校验** | 整合 QQ 音乐与网易云元数据及平台 ID；校验 `album`、平台 ID、纯数字 `ttmlAuthorGithub` 与 `ttmlAuthorGithubLogin` 配对 |
+| **演唱者模型** | **DB 标准 agent 类型** | 独唱 `person`（v1…）、合唱 `group`（v1000）、其他 `other`（v2000）；`--single-column` 才强制全局 `group` 以防分屏 |
 | **结构组织** | **Genius 曲式与和声隔离** | 自动生成 `itunes:songPart` 容器与时间对齐；背景和声（`x-bg`）翻译与音译完全隔离封装 |
-| **高保真排版** | **双引擎校验与保真排版** | 结合 AMLL 官方引擎与 Cheerio 语法校验；保护逐字时间戳尾随空格，XML 实体安全转义 |
+| **高保真排版** | **空格独立成音节与实体安全** | 词间空格默认写成 span 之间的纯文本（AMLL DB 规范），`--space trailing` 兼容 Apple 风格；XML 实体安全转义 |
 
 
 ## 5 步标准工作流程
@@ -49,14 +50,16 @@ bun run pipeline export song.ttml -o workspace.json
 # 3. 补全歌曲元数据
 bun run meta "歌手名 歌名" --apply workspace.json
 
-# 4. 回写并构建最终 TTML（支持 --segment 音节切分）
-bun run pipeline build song.ttml workspace.json -o completed.ttml
+# 4. 回写并构建最终 TTML（默认已符合 AMLL DB 排版）
+bun run pipeline build song.ttml workspace.json -o completed.ttml [--segment] [--space trailing] [--aux both] [--single-column]
 
-# 5. 格式规范校验与质量检查
-bun run validate completed.ttml
+# 5. AMLL TTML DB 投稿门禁 + 仓库检查
+bun run validate completed.ttml --db
 bun test
 bun run check
 ```
+
+> 投稿前先到 <https://amlldb.bikonoo.com/search.html> 检索是否已有该曲目：已有则为「歌词补正」，需注明原 PR 编号并保留原作者信息。
 
 ## 命令行工具速查
 
@@ -67,10 +70,12 @@ bun run check
 bun run pipeline export <input.ttml> [-o <workspace.json>]
 
 # 从工作区回写生成符合规范的 TTML
-bun run pipeline build <input.ttml> <workspace.json> -o <output.ttml> [--no-roman] [--segment]
+bun run pipeline build <input.ttml> <workspace.json> -o <output.ttml> \
+  [--no-roman] [--segment] [--space separate|trailing] [--aux split|both|head] \
+  [--single-column] [--ttm-title]
 
-# 校验 TTML 文件规范性
-bun run pipeline validate <file.ttml>
+# 校验 TTML 文件规范性（--db 启用 AMLL DB 投稿门禁）
+bun run pipeline validate <file.ttml> [--db]
 ```
 
 ### 2. 歌曲元数据抓取 (`meta`)
@@ -101,10 +106,12 @@ bun run genius "<歌手 歌名 或 Genius URL>" [选项]
 ### 4. 独立规范校验器 (`validate`)
 
 ```bash
-bun run validate <file.ttml>
+bun run validate <file.ttml> [--db] [--json] [--rules]
 ```
 
-全量校验项：AMLL 引擎解析与分屏状态、命名空间完整性、元数据及词曲作者（`<songwriters>`）署名、键名全局唯一性、时间戳单调性、双轨翻译 1:1 覆盖、Option C 音译合规性与 `x-bg` 隔离封装。
+- 规范档（默认）：AMLL 引擎解析与布局状态、命名空间、元数据与 `<songwriters>`、键名唯一性、时间戳单调性、Track A 覆盖、Option C 音译合规性、`x-bg` 隔离。
+- `--db`：叠加 AMLL TTML DB 投稿门禁（`DB01`–`DB26`）：歌曲/艺人/专辑/平台 ID/纯数字作者 ID/时间戳倒流为**硬性错误**，键序、双轨重复、空格、括号、行尾标点、songPart、BCP-47 等为**审核提示**。
+- `--rules`：打印全部规则、级别与上游条款出处。
 
 
 ## 项目结构
@@ -120,7 +127,7 @@ bun run validate <file.ttml>
         ├── index.ts             # 模块统一导出入口
         ├── package.json         # 依赖与脚本定义
         ├── examples/            # 黄金参考样例（raw / workspace / completed）
-        ├── references/          # 权威规范文档（TTML规范、对唱防分屏、翻译准则）
+        ├── references/          # 权威规范文档（DB 合规、TTML 规范、演唱者模型、翻译准则）
         ├── scripts/             # 命令行入口（shared / pipeline / meta / genius / validate）
         ├── src/                 # 核心逻辑实现
         │   ├── lang.ts          # 语系检测与 BCP 47 语言标签映射
@@ -132,7 +139,8 @@ bun run validate <file.ttml>
         │   │   ├── export.ts    # 工作区轻量提取
         │   │   ├── segment.ts   # 音节切分、时间戳细分与段落重构
         │   │   ├── time.ts      # 时间戳解析、格式化与倒流检测
-        │   │   ├── validate.ts  # 双引擎规范校验
+        │   │   ├── validate.ts  # 双引擎规范校验（spec / amll-db 双档）
+        │   │   ├── amll-db.ts   # AMLL TTML DB 投稿规则引擎（DB01–DB26）
         │   │   └── xml.ts       # XML 转义与排版美化
         │   ├── genius/          # Genius 结构与歌词抓取
         │   └── metadata/        # QQ 音乐与网易云元数据抓取及解析
@@ -143,6 +151,7 @@ bun run validate <file.ttml>
 ## 参考链接
 
 - [AMLL (Apple Music-like Lyrics)](https://github.com/Steve-xmh/applemusic-like-lyrics)
+- [AMLL TTML DB Wiki（投稿规范）](https://github.com/amll-dev/amll-ttml-db/wiki)
 - [W3C TTML 规范](https://www.w3.org/TR/ttml1/)
 - [Agent Skills 规范](https://skills.sh)
 

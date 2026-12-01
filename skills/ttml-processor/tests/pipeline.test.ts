@@ -59,8 +59,14 @@ describe("build", () => {
 		workspace.meta.title = "R&B <Live>";
 		for (const line of workspace.lines) line.translation = "摇滚 & 乐";
 		const out = await buildTtml(source, workspace);
-		expect(out).toContain("<ttm:title>R&amp;B &lt;Live&gt;</ttm:title>");
-		expect(out).toContain('<text for="L1">摇滚 &amp; 乐</text>');
+		expect(out).toContain(
+			'<amll:meta key="musicName" value="R&amp;B &lt;Live&gt;"/>',
+		);
+		// AMLL DB rejects the same value in both <ttm:title> and musicName
+		expect(out).not.toContain("<ttm:title>");
+		expect(out).toContain(
+			'<span ttm:role="x-translation" xml:lang="zh-Hans">摇滚 &amp; 乐</span>',
+		);
 		expect(exportWorkspace(out).lines[0]?.translation).toBe("摇滚 & 乐");
 	});
 
@@ -108,9 +114,31 @@ describe("build", () => {
 			text: "Imma get 'em beautiful",
 			bg_text: "(oh yeah)",
 		});
-		expect(out).toContain('<span begin="2.0" end="2.5">&apos;em </span>');
-		expect(out).toContain('<span begin="3.0" end="3.5">beau</span>');
+		// Default spaceMode="separate" (AMLL DB): the space is its own text node
+		expect(out).toContain(
+			'<span begin="2.0" end="2.5">&apos;em</span> <span begin="3.0"',
+		);
+		expect(out).toContain(
+			'<span begin="3.0" end="3.5">beau</span><span begin="4.0"',
+		);
 		expect(out).toContain('<span begin="5.0" end="5.5">ful</span>');
+	});
+
+	it("keeps Apple Music trailing spaces when spaceMode is trailing", async () => {
+		const source = ttml(
+			"",
+			'<p itunes:key="L1"><span begin="0.0" end="0.5">You</span><span begin="0.5" end="1.0">telling</span></p>',
+		);
+		const workspace = exportWorkspace(source);
+		const line = workspace.lines[0];
+		if (!line) throw new Error("missing line");
+		line.text = "You telling";
+		const out = await buildTtml(source, workspace, {
+			romanize: false,
+			spaceMode: "trailing",
+		});
+		expect(out).toContain('<span begin="0.0" end="0.5">You </span>');
+		expect(out).not.toContain("</span> <span");
 	});
 
 	it("leaves syllables untouched when the workspace text changes letters", async () => {

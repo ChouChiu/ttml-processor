@@ -1,4 +1,4 @@
-import { agentElement } from "../ttml/document";
+import { agentElement, agentTypeOf } from "../ttml/document";
 import { escapeXml } from "../ttml/xml";
 import type { ParsedLyricsData } from "../types";
 import { ENSEMBLE } from "./parser";
@@ -39,7 +39,9 @@ export function generateTtmlSkeleton(data: ParsedLyricsData): string {
 		agents.set(ENSEMBLE_AGENT_ID, ENSEMBLE);
 	}
 
-	const out = [...agents].map(([id, name]) => agentElement(id, name));
+	const out = [...agents].map(([id, name]) =>
+		agentElement(id, name, agentTypeOf(id)),
+	);
 	out.push(
 		"\n<amll:vocals>",
 		...singers.map(

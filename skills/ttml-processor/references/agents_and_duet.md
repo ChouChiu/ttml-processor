@@ -1,47 +1,52 @@
-# Vocalist Attribution, Duet Prevention Mechanics & AMLL Metadata Guide
-
-Technical reference for declaring vocalists in Apple Music TTML and AMLL, preventing multi-column duet screen splitting, and organizing group rosters.
+# Vocalist Attribution, Agent Typing & AMLL Duet Layout
 
 ---
 
-## 1. Duet State Machine & Split Prevention (`type="group"`)
+## 1. AMLL DB agent typing (格式规范 §4.1)
 
-### Engine Mechanism
-Playback engines calculate duet layout dynamically from `<ttm:agent>` attributes:
-- Agents declared as `type="person"` or `type="other"` trigger **Duet Mode (`isDuet: true`)**, forcing cramped multi-column split layouts.
-- Declaring **all** agents as `type="group"` guarantees single-column scrolling (`isDuet: false`) while fully retaining per-line singer names and avatars.
+| `type` | Use for | Recommended id |
+| :--- | :--- | :--- |
+| `person` | One soloist | `v1`, `v2`, `v3`… |
+| `character` | In-character vocals (game/anime persona) | next `vN` |
+| `organization` | A credited act rather than an individual | next `vN` |
+| `group` | Unison / ensemble lines | `v1000` |
+| `other` | Instruments, choir, anonymous voice | `v2000` |
+
+- Every `<ttm:agent>` needs `xml:id` and `<ttm:name type="full">`; `id` is arbitrary but the
+  numeric convention above keeps reviews predictable.
+- Compound ids (`ttm:agent="v1 v2"`) describe one line sung together; declare the compound id
+  as `type="group"` so the parser resolves both singers.
+- The build pipeline synthesizes the compound declaration and the `<amll:vocals>` roster from
+  `meta.agents`, so a soloist line never needs manual markup.
 
 ```xml
-<!-- Guaranteed single-column layout (isDuet = false) -->
-<ttm:agent type="group" xml:id="v1"><ttm:name type="full">Winter</ttm:name></ttm:agent>
-<ttm:agent type="group" xml:id="v2"><ttm:name type="full">Karina</ttm:name></ttm:agent>
-<!-- Ensemble / Unison -->
-<ttm:agent type="group" xml:id="v1000"><ttm:name type="full">aespa</ttm:name></ttm:agent>
-<!-- Compound unison agents (synthesized automatically by build pipeline) -->
-<ttm:agent type="group" xml:id="v1 v2"><ttm:name type="full">Winter, Karina</ttm:name></ttm:agent>
+<ttm:agent type="person" xml:id="v1"><ttm:name type="full">Karina</ttm:name></ttm:agent>
+<ttm:agent type="person" xml:id="v2"><ttm:name type="full">Winter</ttm:name></ttm:agent>
+<ttm:agent type="group" xml:id="v1 v2"><ttm:name type="full">Karina, Winter</ttm:name></ttm:agent>
 ```
 
 ---
 
-## 2. AMLL Metadata Separation (`artists` vs `vocals`)
+## 2. Duet layout (`isDuet`) is a player decision
 
-Strictly separate the release artist credit from individual group members:
+AMLL derives `isDuet` from the agent types: several `person` agents that alternate lines push
+the player into its split multi-column layout. That is exactly what the DB expects, so it is
+not a defect.
 
-1. **Official Release Artist (`<amll:meta key="artists">`)**:
-   - Official release title (e.g., `aespa` or `Taylor Swift`). Do not concatenate individual members unless officially credited that way.
-2. **Individual Member Roster (`<amll:vocals>`)**:
-   - Declare individual singers with unique sequential keys:
-   ```xml
-   <amll:vocals>
-     <vocal key="1" value="Winter"/>
-     <vocal key="2" value="Karina"/>
-   </amll:vocals>
-   ```
-   - Body lines `<p>` may optionally specify `amll:vocal="1"`.
+- Keep DB typing by default.
+- Pass `{ singleColumnAgents: true }` / `--single-column` when the deliverable is meant to be
+  viewed in AMLL Player and the split view is unwanted: every agent is then declared
+  `type="group"` and the player stays single-column while still showing per-line singer names.
+- Never mix the two conventions inside one file.
 
 ---
 
-## 3. Client Engine Notes
+## 3. Attribution content rules
 
-- **Playback Clients (Mobile, Desktop, Web)**: Parse `ttm:agent` attributes directly on `<p>` and map to `<ttm:agent>`. All `type="group"` declarations ensure smooth scrolling with avatars and singer names.
-- **Desktop Editor (amll-ttml-tool)**: "Import from artists" reads `<amll:meta key="artists">` only. Manual agent mapping uses `<ttm:agent>`.
+- `artists` = the official release credit (e.g. `aespa`), not a hand-built member list; extra
+  aliases and members go in repeated `artists` values only when platforms credit them.
+- `<amll:vocals>` mirrors the individual singers with sequential `key` values.
+- feat./vs. collaborations: add the collaborating act as an extra `artists` value and give it
+  its own agent when it sings a distinct line.
+- Background vocals belong to `x-bg` spans, not to a separate agent; only a genuinely
+  different singer gets an agent.

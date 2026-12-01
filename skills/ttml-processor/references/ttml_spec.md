@@ -1,100 +1,110 @@
-# Apple Music TTML & AMLL Specification Quick Reference
+# TTML Schema Quick Reference (Apple Music + AMLL DB)
 
-XML schema, namespaces, and element formatting standards for TTML (`*.ttml`) lyric files compatible with Apple Music and AMLL (Apple Music-like Lyrics).
+What the parser, the AMLL engine and the DB reviewers actually read. Anything not listed here
+is ignored or optional.
 
 ---
 
-## 1. Document Architecture & Namespaces
+## 1. Document skeleton
 
 ```xml
-<tt itunes:timing="Word" xml:lang="ko"
-    xmlns="http://www.w3.org/ns/ttml"
-    xmlns:itunes="http://music.apple.com/lyric-ttml-internal"
+<?xml version="1.0" encoding="UTF-8"?>
+<tt xmlns="http://www.w3.org/ns/ttml"
     xmlns:ttm="http://www.w3.org/ns/ttml#metadata"
     xmlns:tts="http://www.w3.org/ns/ttml#styling"
-    xmlns:amll="http://www.example.com/ns/amll">
+    xmlns:itunes="http://music.apple.com/lyric-ttml-internal"
+    xmlns:amll="http://www.example.com/ns/amll"
+    xml:lang="ko" itunes:timing="Word">
   <head>
     <metadata>
-      <ttm:title>Song Title</ttm:title>
+      <ttm:agent type="person" xml:id="v1"><ttm:name type="full">Karina</ttm:name></ttm:agent>
+      <ttm:agent type="group" xml:id="v1000"><ttm:name type="full">aespa</ttm:name></ttm:agent>
 
-      <!-- Vocalists: type="group" strictly required to prevent split-screen duet layout -->
-      <ttm:agent type="group" xml:id="v1"><ttm:name type="full">Singer 1</ttm:name></ttm:agent>
-      <ttm:agent type="group" xml:id="v2"><ttm:name type="full">Singer 2</ttm:name></ttm:agent>
-      <ttm:agent type="group" xml:id="v1 v2"><ttm:name type="full">Singer 1, Singer 2</ttm:name></ttm:agent>
-
-      <!-- AMLL Metadata (Unique keys; musicName & artists essential) -->
-      <amll:meta key="musicName" value="Song Title"/>
-      <amll:meta key="artists" value="Official Release Artist"/>
-      <amll:meta key="album" value="Album Name"/>
-      <amll:meta key="qqMusicId" value="QQ Music ID (optional)"/>
-      <amll:meta key="ncmMusicId" value="NetEase ID (optional)"/>
-      <amll:meta key="ttmlAuthorGithub" value="GitHub Username"/>
+      <amll:meta key="musicName" value="Supernova"/>
+      <amll:meta key="artists" value="aespa"/>
+      <amll:meta key="album" value="Armageddon - The 1st Album"/>
+      <amll:meta key="ncmMusicId" value="2666660478"/>
+      <amll:meta key="qqMusicId" value="557082683"/>
+      <amll:meta key="ttmlAuthorGithub" value="50987405"/>
+      <amll:meta key="ttmlAuthorGithubLogin" value="someone"/>
 
       <amll:vocals>
-        <vocal key="1" value="Singer 1"/>
-        <vocal key="2" value="Singer 2"/>
+        <vocal key="1" value="Karina"/>
+        <vocal key="2" value="Winter"/>
       </amll:vocals>
 
       <iTunesMetadata xmlns="http://music.apple.com/lyric-ttml-internal">
-        <!-- Songwriters: mandatory per Apple Music spec; deduplicated case-insensitively -->
-        <songwriters>
-          <songwriter>Lyricist Name</songwriter>
-          <songwriter>Composer Name</songwriter>
-        </songwriters>
-
-        <!-- Track B: Centralized Translations (100% 1:1 coverage of L1..LN) -->
-        <translations>
-          <translation xml:lang="zh-Hans">
-            <text for="L1">First line Chinese translation</text>
-            <text for="L2">Second line Chinese translation</text>
-          </translation>
-        </translations>
-
-        <!-- Option C Transliterations: timed spans (--segment) or plain strings -->
+        <songwriters><songwriter>KENZIE</songwriter></songwriters>
         <transliterations>
-          <transliteration xml:lang="ko-Latn">
-            <text for="L1">
-              <span begin="0:10.200" end="0:11.100">kkoch-eul </span>
-              <span begin="0:11.100" end="0:12.000">pi-wo </span>
-            </text>
-            <text for="L2">geu wi-ro</text>
-          </transliteration>
+          <transliteration xml:lang="ko-Latn"><text for="L1">kkocheul piwo</text></transliteration>
         </transliterations>
       </iTunesMetadata>
     </metadata>
   </head>
-  <body dur="3:20.150">
-    <div begin="0:10.000" end="0:25.000" itunes:songPart="Verse">
-      <p begin="0:10.200" end="0:12.000" itunes:key="L1" ttm:agent="v1">
-        <span begin="0:10.200" end="0:11.100">꽃을 </span>
-        <span begin="0:11.100" end="0:12.000">피워 </span>
+  <body dur="03:15.000">
+    <div itunes:songPart="Verse" begin="0:10.200" end="0:13.400">
+      <p begin="0:10.200" end="0:13.400" itunes:key="L1" ttm:agent="v1">
+        <span begin="0:10.200" end="0:11.100">꽃을</span> <span begin="0:11.100" end="0:12.000">피워</span>
         <span ttm:role="x-translation" xml:lang="zh-Hans">繁花盛放</span>
-      </p>
-      <p begin="0:20.000" end="0:25.000" itunes:key="L2" ttm:agent="v1">
-        <span begin="0:20.000" end="0:22.000">Shine </span>
-        <span ttm:role="x-translation" xml:lang="zh-Hans">闪耀</span>
-        <!-- Background Vocals: strictly isolate translations/transliterations inside x-bg -->
-        <span ttm:role="x-bg" begin="0:22.100" end="0:24.000">
-          <span begin="0:22.100" end="0:24.000">(일라)</span>
-          <span ttm:role="x-translation" xml:lang="zh-Hans">(苏醒)</span>
-          <span ttm:role="x-roman">(il-ra)</span>
-        </span>
       </p>
     </div>
   </body>
 </tt>
 ```
 
+- The `itunes` namespace URI appears in the wild as both `http://music.apple.com/lyric-ttml-internal`
+  and `http://itunes.apple.com/lyric-ttml-extensions`; parsers match the prefix, not the URI.
+- `xmlns:tts` is only needed for ruby; `<?xml ?>` prolog is optional upstream.
+- `itunes:timing="Word|Line"` is decorative; the parser detects word timing from the spans.
+
 ---
 
-## 2. Invariants & Element Standards
+## 2. Timing
 
-| Element / Attribute | Structural Rules & Invariants |
+| Value | Meaning |
 | :--- | :--- |
-| **`ttm:agent`** | Declare all agents with `type="group"` (`isDuet: false`). Compound singers (`v1 v2`) must have matching declarations. |
-| **`songwriters`** | Mandatory under `<iTunesMetadata>`. Must contain at least one valid lyricist/composer. Unique names. |
-| **`itunes:songPart`** | Continuous `<div>` sections (`Intro`, `Verse`, `Pre-Chorus`, `Chorus`, `Post-Chorus`, `Bridge`, `Outro`, `Refrain`). Bounds must align: `div.begin == first(p).begin`, `div.end == last(p).end`. |
-| **`itunes:key`** | Unique line identifier (`L1`, `L2`...) across the entire document. |
-| **Dual-Track Translation** | **Track A**: Inline `<span ttm:role="x-translation">` on every `<p>`.<br>**Track B**: Centralized `<translations><translation><text for="L{N}">` covering 100% of lines. |
-| **`x-bg` Isolation** | Secondary vocals, ad-libs, and sighs nest inside `<span ttm:role="x-bg">`. Background translations and romanizations must stay inside `x-bg`. |
-| **Option C Transliteration** | Pure Latin lines omit transliteration (`null`). Mixed lines strip Latin words, romanizing non-Latin characters only. |
+| `ss`, `mm:ss`, `hh:mm:ss` (+ `.xxx`) | half-width colons, ≤ 3 segments, no unit letters |
+| Nesting | child timestamps must stay inside the parent (`span` ⊆ `p` ⊆ `div` ⊆ `body@dur`) |
+| Monotonic | lead syllables of one line never start before the previous one ends |
+| Overlap | allowed across agents, duets and mixes; background vocals may cross the lead line |
+
+---
+
+## 3. Lines, syllables and spaces
+
+- One line per `<p>`, `itunes:key="L1…LN"` continuous across the whole document.
+- Word timing: one `<span begin end>` per syllable; line timing mode puts text directly in `<p>`.
+- **Spaces**: AMLL DB stores the word space as plain text between spans
+  (`</span> <span …>` = `--space separate`, the default). Apple Music instead keeps the space
+  inside the span (`<span>You </span>` = `--space trailing`). Never both, never leading.
+- Ruby: `<span tts:ruby="container"><span tts:ruby="base">所</span><span tts:ruby="textContainer"><span tts:ruby="text" begin end>しょ</span></span></span>`;
+  the base has no timing.
+
+---
+
+## 4. Metadata
+
+- `<ttm:title>` and `amll:meta key="musicName"` both map to the title — emit only one
+  (`--ttm-title` restores the tag for Apple-only pipelines).
+- `amll:meta` keys may repeat for aliases and per-region ids; values must stay clean.
+- Required for the DB: `musicName`, `artists`, `album`, ≥1 platform id, numeric
+  `ttmlAuthorGithub` + `ttmlAuthorGithubLogin`.
+- Agents: `person` (soloist, `v1…`), `group` (unison / `v1000`), `other` (`v2000`); compound
+  ids such as `v1 v2` describe two singers on one line and are declared as `group`.
+
+---
+
+## 5. Auxiliary tracks
+
+Two legal containers, one language each:
+
+| Track | Container | Consumed by |
+| :--- | :--- | :--- |
+| Translation | inline `<span ttm:role="x-translation" xml:lang="zh-Hans">` | AMLL line subtitle |
+| Translation | head `<translations><translation type="subtitle" xml:lang="zh-Hans"><text for="L1">` | Apple Music |
+| Transliteration | head `<transliterations><transliteration xml:lang="ko-Latn"><text for="L1">` (timed spans give AMLL `word.romanWord`) | Apple + AMLL |
+| Transliteration | inline `<span ttm:role="x-roman">` | AMLL fallback |
+
+`--aux split` (default) = translations inline + transliterations in head, no duplication.
+`--aux both` = legacy dual emission (triggers `DB13`). `--aux head` = Apple-native only.
+Background vocals: wrap children in `<span ttm:role="x-bg">`, one `(...)` pair around the text.

@@ -4,6 +4,7 @@ export * from "./src/genius/skeleton";
 export * from "./src/lang";
 export * from "./src/metadata";
 export * from "./src/romanizer";
+export * from "./src/ttml/amll-db";
 export * from "./src/ttml/build";
 export * from "./src/ttml/export";
 export * from "./src/ttml/segment";

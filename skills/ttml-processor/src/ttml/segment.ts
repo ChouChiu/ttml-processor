@@ -2,10 +2,15 @@ import type { CheerioAPI } from "cheerio";
 import { romanize as koromanize } from "koroman";
 import { pinyin } from "pinyin-pro";
 import { NON_LATIN } from "../lang";
-import type { SyllableSpan, WorkspaceLine } from "../types";
+import type {
+	AuxTrackFlags,
+	SpaceMode,
+	SyllableSpan,
+	WorkspaceLine,
+} from "../types";
 import { type Node$, ROLE, SELECTOR } from "./document";
 import { formatTimestamp, parseTimestampToMs } from "./time";
-import { escapeXml } from "./xml";
+import { escapeXml, fullyUnescapeXml } from "./xml";
 
 export type { SyllableSpan };
 export { formatTimestamp };
@@ -14,7 +19,35 @@ export interface SegmentLineContext {
 	translationLang: string;
 	romanLang: string;
 	romanize: boolean;
+	spaceMode: SpaceMode;
+	aux: AuxTrackFlags;
 	rawTrans: Record<string, { lead: SyllableSpan[]; bg: SyllableSpan[] }>;
+}
+
+/**
+ * Renders syllable spans, emitting word spaces as plain text nodes between spans
+ * (AMLL DB canonical) or as trailing spaces inside the span (Apple Music style).
+ */
+function renderSpan(s: SyllableSpan): string {
+	return `<span begin="${escapeXml(s.begin)}" end="${escapeXml(s.end)}">${escapeXml(s.text.trim())}</span>`;
+}
+
+export function renderSpans(spans: SyllableSpan[], mode: SpaceMode): string {
+	if (mode === "trailing") {
+		return spans
+			.map(
+				(s) =>
+					`<span begin="${escapeXml(s.begin)}" end="${escapeXml(s.end)}">${escapeXml(s.text)}</span>`,
+			)
+			.join("");
+	}
+	return spans
+		.map((s, i) =>
+			i < spans.length - 1 && /\s$/.test(s.text)
+				? `${renderSpan(s)} `
+				: renderSpan(s),
+		)
+		.join("");
 }
 
 /**
@@ -44,21 +77,21 @@ export function extractRawTransliterations(
 							bg.push({
 								begin: $(bgSpan).attr("begin") || "",
 								end: $(bgSpan).attr("end") || "",
-								text: $(bgSpan).text(),
+								text: fullyUnescapeXml($(bgSpan).text()),
 							});
 						});
 					} else {
 						bg.push({
 							begin: $(spanEl).attr("begin") || "",
 							end: $(spanEl).attr("end") || "",
-							text: $(spanEl).text(),
+							text: fullyUnescapeXml($(spanEl).text()),
 						});
 					}
 				} else {
 					lead.push({
 						begin: $(spanEl).attr("begin") || "",
 						end: $(spanEl).attr("end") || "",
-						text: $(spanEl).text(),
+						text: fullyUnescapeXml($(spanEl).text()),
 					});
 				}
 			});
@@ -232,7 +265,7 @@ export function extractSyllablesFromParagraph(
 			lead.push({
 				begin: $(s).attr("begin") || "",
 				end: $(s).attr("end") || "",
-				text: $(s).text(),
+				text: fullyUnescapeXml($(s).text()),
 			});
 		});
 
@@ -247,14 +280,14 @@ export function extractSyllablesFromParagraph(
 				bg.push({
 					begin: $(s).attr("begin") || "",
 					end: $(s).attr("end") || "",
-					text: $(s).text(),
+					text: fullyUnescapeXml($(s).text()),
 				});
 			});
 		} else {
 			bg.push({
 				begin: bgEl.attr("begin") || "",
 				end: bgEl.attr("end") || "",
-				text: bgEl.text(),
+				text: fullyUnescapeXml(bgEl.text()),
 			});
 		}
 	}
@@ -312,42 +345,44 @@ export function rebuildSegmentedLine(
 	// Populate paragraph DOM
 	p.empty();
 	if (line.agent) p.attr("ttm:agent", escapeXml(line.agent));
-	for (const s of segLeadSpans) {
-		p.append(
-			`<span begin="${escapeXml(s.begin)}" end="${escapeXml(s.end)}">${escapeXml(s.text)}</span>`,
-		);
+	if (segLeadSpans.length > 0) {
+		p.append(renderSpans(segLeadSpans, ctx.spaceMode));
 	}
 	if (segBgSpans.length > 0) {
-		const bgMarkup = segBgSpans
-			.map(
-				(s) =>
-					`<span begin="${escapeXml(s.begin)}" end="${escapeXml(s.end)}">${escapeXml(s.text)}</span>`,
-			)
-			.join("");
-		const bgTrans = line.bg_translation?.trim()
-			? `<span ttm:role="x-translation" xml:lang="${escapeXml(ctx.translationLang)}">${escapeXml(line.bg_translation.trim())}</span>`
-			: "";
+		const bgMarkup = renderSpans(segBgSpans, ctx.spaceMode);
+		const bgTrans =
+			line.bg_translation?.trim() && ctx.aux.inlineTranslation
+				? `<span ttm:role="x-translation" xml:lang="${escapeXml(ctx.translationLang)}">${escapeXml(line.bg_translation.trim())}</span>`
+				: "";
 		p.append(`<span ttm:role="x-bg">${bgMarkup}${bgTrans}</span>`);
 	}
 	if (line.translation?.trim()) {
-		p.append(
-			`<span ttm:role="x-translation" xml:lang="${escapeXml(ctx.translationLang)}">${escapeXml(line.translation.trim())}</span>`,
-		);
-		tracks.translations.push(
-			`<text for="${escapeXml(key)}">${escapeXml(line.translation.trim())}</text>`,
-		);
+		if (ctx.aux.inlineTranslation) {
+			p.append(
+				`<span ttm:role="x-translation" xml:lang="${escapeXml(ctx.translationLang)}">${escapeXml(line.translation.trim())}</span>`,
+			);
+		}
+		if (ctx.aux.headTranslation) {
+			tracks.translations.push(
+				`<text for="${escapeXml(key)}">${escapeXml(line.translation.trim())}</text>`,
+			);
+		}
 	}
 
-	if (ctx.romanize && (transLeadSpans.length > 0 || transBgSpans.length > 0)) {
-		const renderSpan = (s: SyllableSpan) =>
-			`<span begin="${escapeXml(s.begin)}" end="${escapeXml(s.end)}">${escapeXml(s.text)}</span>`;
-		const leadMarkup = transLeadSpans.map(renderSpan).join("");
+	if (
+		ctx.romanize &&
+		ctx.aux.headRoman &&
+		(transLeadSpans.length > 0 || transBgSpans.length > 0)
+	) {
+		const leadMarkup = renderSpans(transLeadSpans, ctx.spaceMode);
 		const bgMarkup =
 			transBgSpans.length > 0
-				? `<span ttm:role="x-bg">${transBgSpans.map(renderSpan).join("")}</span>`
+				? `<span ttm:role="x-bg">${renderSpans(transBgSpans, ctx.spaceMode)}</span>`
 				: "";
-		tracks.transliterations.push(
-			`<text for="${escapeXml(key)}">${leadMarkup}${bgMarkup}</text>`,
-		);
+		if (leadMarkup || bgMarkup) {
+			tracks.transliterations.push(
+				`<text for="${escapeXml(key)}">${leadMarkup}${bgMarkup}</text>`,
+			);
+		}
 	}
 }

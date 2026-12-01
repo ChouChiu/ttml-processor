@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { validateTtml } from "../src/ttml/validate";
-import type { ValidationResult } from "../src/types";
+import type { ValidationProfile, ValidationResult } from "../src/types";
 
 export class CliError extends Error {}
 
@@ -26,10 +26,13 @@ export function printValidation(result: ValidationResult): void {
 }
 
 /** Validates a file, prints the report and returns whether it passed */
-export function runValidation(path: string): boolean {
+export function runValidation(
+	path: string,
+	profile: ValidationProfile = "spec",
+): boolean {
 	const xml = readTextFile(path, "TTML file");
-	console.log(`[CHECK] Validating TTML: ${path}`);
-	const result = validateTtml(xml);
+	console.log(`[CHECK] Validating TTML: ${path} (profile: ${profile})`);
+	const result = validateTtml(xml, { profile });
 	printValidation(result);
 	return result.valid;
 }

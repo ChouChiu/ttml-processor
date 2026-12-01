@@ -2,7 +2,8 @@ import { TTMLParser, toAmllLyrics } from "@applemusic-like-lyrics/ttml";
 import { DOMParser } from "@xmldom/xmldom";
 import type { CheerioAPI } from "cheerio";
 import { NON_LATIN } from "../lang";
-import type { ValidationResult } from "../types";
+import type { ValidationOptions, ValidationResult } from "../types";
+import { lintAmllDb } from "./amll-db";
 import {
 	attrOf,
 	childrenWithRole,
@@ -77,8 +78,8 @@ function checkAmllEngine(xml: string, report: Report): void {
 			`AMLL engine: ${amll.lines.length} lines, ${amll.metadata.length} metadata entries`,
 		);
 		if (amll.lines.some((l) => l.isDuet)) {
-			report.warn(
-				'Duet alert: AMLL flagged isDuet=true (split layout); declare <ttm:agent type="group"> for single-column scroll',
+			report.note(
+				'AMLL shows isDuet=true (split layout) because agents use type="person"; this is the AMLL DB convention, pass { singleColumnAgents: true } for single-column scroll',
 			);
 		} else {
 			report.note("AMLL duet guard: single-column layout (isDuet=false)");
@@ -99,7 +100,9 @@ function checkNamespaces($: CheerioAPI, report: Report): void {
 	const tt = $("tt");
 	for (const [attr, uri] of Object.entries(NAMESPACES)) {
 		if (tt.attr(attr) !== uri) {
-			report.warn(`Missing namespace on <tt>: ${attr}='${uri}'`);
+			report.note(
+				`Optional namespace on <tt> is absent or differs: ${attr}='${uri}'`,
+			);
 		}
 	}
 }
@@ -116,34 +119,50 @@ function checkMetadata($: CheerioAPI, report: Report): void {
 		return;
 	}
 
-	// Title validation
+	// AMLL metadata checks (one key may repeat for aliases, an identical value may not)
+	const amllEls = metadata.find(SELECTOR.amllMeta).toArray();
+	const amllCounts = new Map<string, number>();
+	const pairCounts = new Map<string, number>();
+	for (const el of amllEls) {
+		const key = $(el).attr("key")?.trim();
+		if (!key) continue;
+		const value = attrOf($(el), "value")?.trim() ?? "";
+		if (!value) {
+			report.warn(`Empty value for <amll:meta key="${key}">`);
+		}
+		amllCounts.set(key, (amllCounts.get(key) ?? 0) + 1);
+		const pair = `${key}\u0000${value}`;
+		pairCounts.set(pair, (pairCounts.get(pair) ?? 0) + 1);
+	}
+	for (const [pair, count] of pairCounts) {
+		if (count < 2) continue;
+		const [key, value] = pair.split("\u0000");
+		report.warn(
+			`Duplicate <amll:meta> key='${key}' value='${value}' (${count} times)`,
+		);
+	}
+
+	// Title validation (musicName may carry it instead)
 	const titleEl = metadata.find(SELECTOR.title).first();
 	const titleText = textOf(titleEl).trim();
 	if (titleEl.length === 0 || !titleText) {
-		report.warn("Missing or empty <ttm:title> in metadata");
-	}
-
-	// AMLL metadata checks & duplicate key detection
-	const amllEls = metadata.find(SELECTOR.amllMeta).toArray();
-	for (const el of amllEls) {
-		const key = $(el).attr("key")?.trim();
-		if (key && !attrOf($(el), "value")?.trim()) {
-			report.warn(`Empty value for <amll:meta key="${key}">`);
+		if (amllCounts.has("musicName")) {
+			report.note("<ttm:title> omitted; AMLL uses the musicName metadata");
+		} else {
+			report.warn("Missing or empty <ttm:title> in metadata");
 		}
 	}
-	const amllCounts = warnDuplicates(
-		amllEls,
-		(el) => $(el).attr("key"),
-		(key, count) =>
-			`Duplicate <amll:meta> entry for key='${key}' (${count} times)`,
-		report,
-	);
 
 	if (!amllCounts.has("musicName")) {
 		report.warn('Missing essential <amll:meta key="musicName"> in metadata');
 	}
 	if (!amllCounts.has("artists")) {
 		report.warn('Missing essential <amll:meta key="artists"> in metadata');
+	}
+	if (!amllCounts.has("album")) {
+		report.warn(
+			'Missing essential <amll:meta key="album"> in metadata (single releases use the song title)',
+		);
 	}
 
 	// AMLL vocals duplicate key detection
@@ -158,7 +177,9 @@ function checkMetadata($: CheerioAPI, report: Report): void {
 function checkSongwriters($: CheerioAPI, report: Report): void {
 	const itunes = $("head metadata").find(SELECTOR.itunesMeta);
 	if (itunes.length === 0) {
-		report.warn("Missing <iTunesMetadata> in metadata");
+		report.note(
+			"No <iTunesMetadata> block; <songwriters> is recommended by Apple Music but not enforced by the DB gate",
+		);
 		return;
 	}
 
@@ -218,7 +239,9 @@ function checkSections($: CheerioAPI, report: Report): void {
 		const end = div.attr("end");
 
 		if (!div.attr("itunes:songPart")) {
-			report.warn(`${label} missing itunes:songPart`);
+			report.note(
+				`${label} has no itunes:songPart (optional per format spec §7.1)`,
+			);
 		}
 		if (!begin || !end) {
 			report.warn(`${label} missing begin or end`);
@@ -248,16 +271,22 @@ function checkSections($: CheerioAPI, report: Report): void {
 function checkAgents($: CheerioAPI, lines: Node$[], report: Report): void {
 	const agentEls = $("head metadata").find(SELECTOR.agent).toArray();
 	const declared = new Set<string>();
+	let soloists = 0;
+	let groups = 0;
 
 	for (const el of agentEls) {
 		const id = attrOf($(el), "xml:id", "id");
 		if (!id) continue;
 		declared.add(id);
-		if ($(el).attr("type") === "person") {
-			report.warn(
-				`Duet alert: agent '${id}' declared as type='person'; use type='group' for single-column scroll`,
-			);
-		}
+		const type = $(el).attr("type");
+		if (type === "person") soloists++;
+		if (type === "group") groups++;
+	}
+
+	if (soloists > 0) {
+		report.note(
+			`Agents: ${soloists} soloist(s) as type="person", ${groups} unison/group agent(s); pass { singleColumnAgents: true } to force type="group" everywhere (suppresses AMLL's split duet view)`,
+		);
 	}
 
 	warnDuplicates(
@@ -380,7 +409,11 @@ function checkCentralTranslations(
 		report,
 	);
 
-	if (counts.size < totalLines) {
+	if (transEls.length === 0) {
+		report.note(
+			"Track B: no centralized <translations> block (inline x-translation only)",
+		);
+	} else if (counts.size < totalLines) {
 		report.warn(
 			`Track B centralized translations (${counts.size}) < total lines (${totalLines})`,
 		);
@@ -407,11 +440,13 @@ function checkCentralTransliterations(
 		const key = $(el).attr("for");
 		if (!key) continue;
 		const sung = sungMap.get(key);
-		if (sung) {
-			const violation = findOptionCViolation(sung, $(el).text());
-			if (violation) {
-				report.warn(`Option C: ${violation} in transliteration '${key}'`);
-			}
+		if (!sung) continue;
+		// A pure-Latin lead line may still carry a background-vocal transliteration
+		const leadText = sungText($(el), $);
+		if (!leadText.trim()) continue;
+		const violation = findOptionCViolation(sung, leadText);
+		if (violation) {
+			report.warn(`Option C: ${violation} in transliteration '${key}'`);
 		}
 	}
 
@@ -424,8 +459,23 @@ function checkCentralTransliterations(
 	);
 }
 
-export function validateTtml(xml: string): ValidationResult {
+export function validateTtml(
+	xml: string,
+	{ profile = "spec" }: ValidationOptions = {},
+): ValidationResult {
 	const report = new Report();
+	const finish = (r: Report): ValidationResult => {
+		const base = r.result();
+		if (profile !== "amll-db") return base;
+		const db = lintAmllDb(xml);
+		const merge = (a: string[], b: string[]) => [...new Set([...a, ...b])];
+		return {
+			valid: base.valid && db.valid,
+			errors: merge(db.errors, base.errors),
+			warnings: merge(db.warnings, base.warnings),
+			info: merge(db.info, base.info),
+		};
+	};
 	checkAmllEngine(xml, report);
 
 	let $: CheerioAPI;
@@ -435,7 +485,7 @@ export function validateTtml(xml: string): ValidationResult {
 		report.error(
 			`XML syntax parsing failed: ${e instanceof Error ? e.message : String(e)}`,
 		);
-		return report.result();
+		return finish(report);
 	}
 
 	checkNamespaces($, report);
@@ -444,7 +494,7 @@ export function validateTtml(xml: string): ValidationResult {
 
 	if ($("body").length === 0) {
 		report.error("Missing <body> element");
-		return report.result();
+		return finish(report);
 	}
 	checkSections($, report);
 
@@ -459,5 +509,5 @@ export function validateTtml(xml: string): ValidationResult {
 	report.note(
 		`Sections: ${$("body div").length} | Lines: ${lines.length} | Track A: ${trackA} | Track B: ${trackB}`,
 	);
-	return report.result();
+	return finish(report);
 }

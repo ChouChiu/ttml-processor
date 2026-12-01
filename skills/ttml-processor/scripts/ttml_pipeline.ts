@@ -3,15 +3,26 @@ import { writeFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { buildTtml } from "../src/ttml/build";
 import { exportWorkspace } from "../src/ttml/export";
-import type { WorkspaceData } from "../src/types";
+import type { AuxTrackMode, SpaceMode, WorkspaceData } from "../src/types";
 import { CliError, readTextFile, runCli, runValidation } from "./shared";
 
 const USAGE = `Usage: bun scripts/ttml_pipeline.ts <command> [options]
 
 Commands:
   export <input.ttml> [-o <workspace.json>]    Print or save the editable workspace JSON
-  build <input.ttml> <workspace.json> -o <output.ttml> [--no-roman] [--segment]
-  validate <file.ttml>`;
+  build <input.ttml> <workspace.json> -o <output.ttml> [build options]
+  validate <file.ttml> [--db]
+
+Build options:
+  --no-roman              Skip Option C transliterations
+  --segment               Subdivide multi-character CJK syllables (timed transliterations)
+  --space <mode>          separate (default, AMLL DB) | trailing (Apple Music style)
+  --aux <mode>            split (default) | both (legacy dual track) | head (Apple native)
+  --single-column         Declare every agent as type="group" (no AMLL duet split view)
+  --ttm-title             Also emit <ttm:title> (duplicates musicName; Apple-only pipelines)
+
+Validation:
+  --db                    Enforce the AMLL TTML DB submission gate (lyric_checker_bot rules)`;
 
 function exportCommand(input: string, output?: string): number {
 	const xml = readTextFile(input, "Source TTML");
@@ -37,21 +48,23 @@ async function buildCommand(
 	input: string,
 	workspacePath: string,
 	output: string,
-	romanize: boolean,
-	segment: boolean,
+	options: {
+		romanize: boolean;
+		segment: boolean;
+		spaceMode: SpaceMode;
+		auxTracks: AuxTrackMode;
+		singleColumnAgents: boolean;
+		writeTtmTitle: boolean;
+	},
 ): Promise<number> {
 	const xml = readTextFile(input, "Source TTML");
 	const workspace = JSON.parse(
 		readTextFile(workspacePath, "Workspace JSON"),
 	) as WorkspaceData;
 
-	writeFileSync(
-		output,
-		await buildTtml(xml, workspace, { romanize, segment }),
-		"utf-8",
-	);
+	writeFileSync(output, await buildTtml(xml, workspace, options), "utf-8");
 	console.log(`[BUILD] Generated TTML: ${output}`);
-	return runValidation(output) ? 0 : 1;
+	return runValidation(output, "amll-db") ? 0 : 1;
 }
 
 runCli(async () => {
@@ -62,6 +75,11 @@ runCli(async () => {
 			output: { type: "string", short: "o" },
 			"no-roman": { type: "boolean", default: false },
 			segment: { type: "boolean", default: false },
+			space: { type: "string", default: "separate" },
+			aux: { type: "string", default: "split" },
+			"single-column": { type: "boolean", default: false },
+			"ttm-title": { type: "boolean", default: false },
+			db: { type: "boolean", default: false },
 			help: { type: "boolean", short: "h", default: false },
 		},
 	});
@@ -75,16 +93,23 @@ runCli(async () => {
 		return exportCommand(first, values.output);
 	}
 	if (command === "build" && first && second && values.output) {
-		return buildCommand(
-			first,
-			second,
-			values.output,
-			!values["no-roman"],
-			Boolean(values.segment),
-		);
+		if (values.space !== "separate" && values.space !== "trailing") {
+			throw new CliError("--space must be 'separate' or 'trailing'");
+		}
+		if (!["split", "both", "head"].includes(String(values.aux))) {
+			throw new CliError("--aux must be 'split', 'both' or 'head'");
+		}
+		return buildCommand(first, second, values.output, {
+			romanize: !values["no-roman"],
+			segment: Boolean(values.segment),
+			spaceMode: values.space,
+			auxTracks: values.aux as AuxTrackMode,
+			singleColumnAgents: Boolean(values["single-column"]),
+			writeTtmTitle: Boolean(values["ttm-title"]),
+		});
 	}
 	if (command === "validate" && first) {
-		return runValidation(first) ? 0 : 1;
+		return runValidation(first, values.db ? "amll-db" : "spec") ? 0 : 1;
 	}
 	throw new CliError(`Invalid arguments\n\n${USAGE}`);
 });

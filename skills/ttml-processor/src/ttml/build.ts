@@ -1,10 +1,13 @@
 import type { CheerioAPI } from "cheerio";
-import { type AnyNode, isTag, isText } from "domhandler";
+import type { Element } from "domhandler";
 import { detectSongLanguage, getTtmlLangTag } from "../lang";
 import { dedupeCaseInsensitive } from "../metadata/credits";
 import { romanizeOptionC } from "../romanizer";
 import type {
+	AuxTrackFlags,
+	AuxTrackMode,
 	BuildOptions,
+	SpaceMode,
 	SyllableSpan,
 	WorkspaceData,
 	WorkspaceLine,
@@ -13,8 +16,11 @@ import type {
 import {
 	AMLL_META_FIELDS,
 	agentElement,
+	agentTypeOf,
 	DEFAULT_PART,
 	DEFAULT_TRANSLATION_LANG,
+	isSyllableSpan,
+	isWhitespaceText,
 	lineKey,
 	loadTtml,
 	NAMESPACES,
@@ -34,7 +40,35 @@ interface LineContext {
 	romanLang: string;
 	romanize: boolean;
 	segment: boolean;
+	spaceMode: SpaceMode;
+	aux: AuxTrackFlags;
 	rawTrans: Record<string, { lead: SyllableSpan[]; bg: SyllableSpan[] }>;
+}
+
+/** Resolves where auxiliary tracks go, avoiding the double-translation trap */
+function auxTrackFlags(mode: AuxTrackMode = "split"): AuxTrackFlags {
+	if (mode === "both") {
+		return {
+			inlineTranslation: true,
+			inlineRoman: true,
+			headTranslation: true,
+			headRoman: true,
+		};
+	}
+	if (mode === "head") {
+		return {
+			inlineTranslation: false,
+			inlineRoman: false,
+			headTranslation: true,
+			headRoman: true,
+		};
+	}
+	return {
+		inlineTranslation: true,
+		inlineRoman: false,
+		headTranslation: false,
+		headRoman: true,
+	};
 }
 
 /** Central Track B entries, collected per line in document order */
@@ -73,11 +107,11 @@ function withCompoundAgents(
 function headerElements(
 	meta: Partial<WorkspaceMeta>,
 	lines: WorkspaceLine[],
+	singleColumn = false,
 ): string[] {
-	// Every agent is a group so AMLL never switches to the split duet layout
 	const agents = Object.entries(
 		withCompoundAgents(meta.agents ?? {}, lines),
-	).map(([id, name]) => agentElement(id, name));
+	).map(([id, name]) => agentElement(id, name, agentTypeOf(id, singleColumn)));
 
 	const amllMeta = [
 		...Object.entries(AMLL_META_FIELDS).map(
@@ -110,16 +144,21 @@ function writeHeader(
 	metadata: Node$,
 	meta: Partial<WorkspaceMeta>,
 	lines: WorkspaceLine[],
+	singleColumn = false,
+	writeTtmTitle = false,
 ): void {
 	if (meta.title) {
+		// AMLL DB forbids carrying the same value in <ttm:title> and musicName
 		metadata.find(SELECTOR.title).remove();
-		metadata.prepend(`<ttm:title>${escapeXml(meta.title)}</ttm:title>`);
+		if (writeTtmTitle) {
+			metadata.prepend(`<ttm:title>${escapeXml(meta.title)}</ttm:title>`);
+		}
 	}
 
 	metadata
 		.find(`${SELECTOR.agent}, ${SELECTOR.amllMeta}, amll\\:vocals, vocals`)
 		.remove();
-	const markup = headerElements(meta, lines).join("");
+	const markup = headerElements(meta, lines, singleColumn).join("");
 	const itunes = metadata.children(SELECTOR.itunesMeta).first();
 	if (itunes.length > 0) itunes.before(markup);
 	else metadata.append(markup);
@@ -164,12 +203,14 @@ function annotate(
 	ctx: LineContext,
 ): void {
 	removeAnnotations(el);
-	if (translation) {
+	if (translation && ctx.aux.inlineTranslation) {
 		el.append(
 			annotationSpan(ROLE.translation, ctx.translationLang, translation),
 		);
 	}
-	if (roman) el.append(annotationSpan(ROLE.roman, ctx.romanLang, roman));
+	if (roman && ctx.aux.inlineRoman) {
+		el.append(annotationSpan(ROLE.roman, ctx.romanLang, roman));
+	}
 }
 
 /** Writes Track A spans on the line and its background vocals, returning the lead texts */
@@ -212,21 +253,32 @@ function resolveLineBounds(p: Node$): { begin: string; end: string } {
 	};
 }
 
-function isSyllableSpan(node: AnyNode | null | undefined): boolean {
-	return (
-		!!node &&
-		isTag(node) &&
-		node.tagName === "span" &&
-		Boolean(node.attribs?.begin) &&
-		!node.attribs?.["ttm:role"]
-	);
+/** Emits one word space after a syllable, following the configured space model */
+function appendWordSpace($: CheerioAPI, span: Element, mode: SpaceMode): void {
+	const el = $(span);
+	if (mode === "trailing") {
+		const text = el.text();
+		if (!/\s$/.test(text)) el.text(`${text} `);
+		return;
+	}
+	// `next` is the raw DOM sibling: .next() would skip the space text node
+	const sibling = span.next;
+	if (isWhitespaceText(sibling) || !isSyllableSpan(sibling)) return;
+	el.after(" ");
 }
 
 /**
- * Absorbs whitespace text nodes between syllable spans into standard trailing spaces
- * on the preceding span, preserving word boundaries in AMLL and Apple Music players.
+ * Normalizes word whitespace between syllables.
+ *
+ * - `separate` (AMLL DB canonical): exactly one plain text-node space sits between syllables,
+ *   and no syllable span starts or ends with a space (wiki 上传歌词 §4.1).
+ * - `trailing` (Apple Music style): one trailing space is attached to the preceding syllable.
  */
-function normalizeSyllableSpaces(root: Node$, $: CheerioAPI): void {
+function normalizeSyllableSpaces(
+	root: Node$,
+	$: CheerioAPI,
+	mode: SpaceMode,
+): void {
 	const containers = [
 		root,
 		...root
@@ -236,32 +288,55 @@ function normalizeSyllableSpaces(root: Node$, $: CheerioAPI): void {
 	];
 
 	for (const container of containers) {
-		const contents = container.contents().toArray();
-		for (let i = 0; i < contents.length; i++) {
-			const node = contents[i];
-			if (node && isText(node) && /^\s+$/.test(node.data)) {
+		const spans = container.children("span").toArray().filter(isSyllableSpan);
+
+		if (mode === "trailing") {
+			const contents = container.contents().toArray();
+			for (let i = 0; i < contents.length; i++) {
+				const node = contents[i];
+				if (!isWhitespaceText(node)) continue;
 				const prev = contents[i - 1];
 				const next = contents[i + 1];
 				if (isSyllableSpan(prev) && isSyllableSpan(next)) {
-					const prevText = $(prev).text();
-					if (!prevText.endsWith(" ")) {
-						$(prev).text(`${prevText} `);
-					}
+					const el = $(prev);
+					if (!/\s$/.test(el.text())) el.text(`${el.text()} `);
 				}
 				$(node).remove();
 			}
+			continue;
+		}
+
+		// 1. Drop stray whitespace text nodes (leading, trailing, annotation-adjacent)
+		for (const node of container.contents().toArray()) {
+			if (isWhitespaceText(node)) $(node).remove();
+		}
+
+		// 2. Trim syllable spans, remembering which ones carried a trailing word space
+		const needsSpace: Element[] = [];
+		for (const span of spans) {
+			const el = $(span);
+			const raw = unescapeXml(el.text());
+			const trimmed = raw.trim();
+			if (raw !== trimmed) el.text(trimmed);
+			if (/\s$/.test(raw)) needsSpace.push(span);
+		}
+
+		// 3. Re-emit exactly one text-node space between consecutive syllables
+		for (const span of needsSpace) {
+			if (isSyllableSpan(span.next)) $(span).after(" ");
 		}
 	}
 }
 
 /**
- * Appends a trailing space to syllables the workspace text separates with a space but the
- * source joins (e.g. "Imma" "get" rendering as "Immaget"). Skipped when the letters differ.
+ * Adds the word spaces the workspace text carries but the source joins
+ * (e.g. "Imma" "get" rendering as "Immaget"). Skipped when the letters differ.
  */
 function applyWordSpaces(
 	container: Node$,
 	text: string | undefined,
 	$: CheerioAPI,
+	mode: SpaceMode,
 ): void {
 	const spans = container.children().toArray().filter(isSyllableSpan);
 	const target = (text ?? "").replace(/\s+/g, " ").trim();
@@ -278,13 +353,8 @@ function applyWordSpaces(
 			pos++;
 		}
 		const span = spans[i];
-		if (
-			span &&
-			i < spans.length - 1 &&
-			target[pos] === " " &&
-			!/\s$/.test(syllable)
-		) {
-			$(span).text(`${$(span).text()} `);
+		if (span && i < spans.length - 1 && target[pos] === " ") {
+			appendWordSpace($, span, mode);
 		}
 	}
 }
@@ -296,16 +366,19 @@ async function processStandardLine(
 	tracks: CentralTracks,
 	$: CheerioAPI,
 ): Promise<void> {
-	applyWordSpaces(p, line.text, $);
+	applyWordSpaces(p, line.text, $, ctx.spaceMode);
 	const bgVocal = p.find(SELECTOR.bg).first();
-	if (bgVocal.length > 0) applyWordSpaces(bgVocal, line.bg_text, $);
+	if (bgVocal.length > 0)
+		applyWordSpaces(bgVocal, line.bg_text, $, ctx.spaceMode);
 
 	const { translation, roman } = await annotateLine(p, line, ctx);
 	const key = lineKey(p) ?? line.key;
 	const entry = (text: string) =>
 		`<text for="${escapeXml(key)}">${escapeXml(text)}</text>`;
-	if (translation) tracks.translations.push(entry(translation));
-	if (roman) tracks.transliterations.push(entry(roman));
+	if (translation && ctx.aux.headTranslation) {
+		tracks.translations.push(entry(translation));
+	}
+	if (roman && ctx.aux.headRoman) tracks.transliterations.push(entry(roman));
 }
 
 /** Regroups every <p> into one songPart <div> per run of consecutive lines sharing a part */
@@ -326,7 +399,7 @@ async function rebuildBody(
 	let section: { part: string; div: Node$ } | undefined;
 
 	for (const [i, p] of paragraphs.entries()) {
-		normalizeSyllableSpaces(p, $);
+		normalizeSyllableSpaces(p, $, ctx.spaceMode);
 		let key = lineKey(p);
 		if (!key) {
 			key = `L${i + 1}`;
@@ -373,7 +446,14 @@ function centralBlock(
 export async function buildTtml(
 	sourceXml: string,
 	workspace: WorkspaceData,
-	{ romanize = true, segment = false }: BuildOptions = {},
+	{
+		romanize = true,
+		segment = false,
+		spaceMode = "separate",
+		singleColumnAgents = false,
+		writeTtmTitle = false,
+		auxTracks = "split",
+	}: BuildOptions = {},
 ): Promise<string> {
 	const meta: Partial<WorkspaceMeta> = workspace.meta ?? {};
 	const lines = workspace.lines ?? [];
@@ -387,11 +467,13 @@ export async function buildTtml(
 			getTtmlLangTag(detectSongLanguage(lines.map((l) => l.text))),
 		romanize,
 		segment,
+		spaceMode,
+		aux: auxTrackFlags(auxTracks),
 		rawTrans,
 	};
 
 	const metadata = ensureMetadata($);
-	writeHeader(metadata, meta, lines);
+	writeHeader(metadata, meta, lines, singleColumnAgents, writeTtmTitle);
 	const itunes = resetItunesMetadata(metadata, meta.songwriters);
 
 	const tracks = await rebuildBody($, lines, ctx);
